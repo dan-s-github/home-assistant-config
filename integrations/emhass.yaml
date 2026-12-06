@@ -69,7 +69,7 @@ rest_command:
           above it at 30% of the last period's import price, so the plan
           isn't forced to drain the battery by the end of the horizon -#}
       {{ {
-        "prediction_horizon": [ns.cost | length, 48] | min,
+        "prediction_horizon": [ns.cost | length, ns.prod | length, 48] | min,
         "soc_init": states('sensor.al2002118050331_instantaneous_battery_soc') | float / 100,
         "soc_final": 0.12,
         "load_cost_forecast": dict(ns.cost),

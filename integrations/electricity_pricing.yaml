@@ -362,8 +362,8 @@ template:
           {% for p in state_attr('sensor.home_import_price_forecast', 'forecast') or [] %}
             {% set dt = as_datetime(p.period_start) %}
             {% set dt = dt | as_local if dt else none %}
-            {% if dt and dt.date() == target_date and start_h <= dt.hour < end_h %}
-              {% set ns.total = ns.total + p.price %}
+            {% if dt and dt.date() == target_date and start_h <= dt.hour < end_h and is_number(p.price) %}
+              {% set ns.total = ns.total + p.price | float %}
               {% set ns.count = ns.count + 1 %}
             {% endif %}
           {% endfor %}
@@ -384,8 +384,8 @@ template:
           {% for p in state_attr('sensor.home_export_price_forecast', 'forecast') or [] %}
             {% set dt = as_datetime(p.period_start) %}
             {% set dt = dt | as_local if dt else none %}
-            {% if dt and dt.date() == target_date and p.tou_band == 'peak' %}
-              {% set ns.total = ns.total + p.price %}
+            {% if dt and dt.date() == target_date and p.tou_band == 'peak' and is_number(p.price) %}
+              {% set ns.total = ns.total + p.price | float %}
               {% set ns.count = ns.count + 1 %}
             {% endif %}
           {% endfor %}
@@ -587,23 +587,23 @@ template:
       - variables:
           overnight_actual: >
             {% set rows = priced | selectattr('overnight') | map(attribute='import_price') | list %}
-            {{ (rows | sum / rows | length) | round(4) if rows else 0 }}
+            {{ (rows | sum / rows | length) | round(4) if rows else none }}
           peak_export_actual: >
             {% set rows = priced | selectattr('peak') | map(attribute='export_price') | list %}
-            {{ (rows | sum / rows | length) | round(4) if rows else 0 }}
+            {{ (rows | sum / rows | length) | round(4) if rows else none }}
     sensor:
       - name: "Actual overnight window price"
         unique_id: actual_overnight_window_price
         unit_of_measurement: "NZD/kWh"
         icon: mdi:chart-line
-        availability: "{{ state_attr('sensor.ros0221_c_kwh_settled_price', 'history') is not none and failed == 0 and periods | count > 0 }}"
+        availability: "{{ state_attr('sensor.ros0221_c_kwh_settled_price', 'history') is not none and failed == 0 and overnight_actual is not none }}"
         state: "{{ overnight_actual }}"
 
       - name: "Actual peak export window price"
         unique_id: actual_peak_export_window_price
         unit_of_measurement: "NZD/kWh"
         icon: mdi:chart-line
-        availability: "{{ state_attr('sensor.ros0221_c_kwh_settled_price', 'history') is not none and failed == 0 and periods | count > 0 }}"
+        availability: "{{ state_attr('sensor.ros0221_c_kwh_settled_price', 'history') is not none and failed == 0 and peak_export_actual is not none }}"
         state: "{{ peak_export_actual }}"
 
       - name: "Overnight price forecast accuracy"
@@ -615,7 +615,7 @@ template:
         availability: >
           {{ states.input_number.overnight_price_forecast_snapshot is not none
              and now() - states.input_number.overnight_price_forecast_snapshot.last_updated < timedelta(hours=24)
-             and failed == 0 and periods | count > 0 }}
+             and failed == 0 and overnight_actual is not none }}
         attributes:
           forecast: "{{ states('input_number.overnight_price_forecast_snapshot') | float(0) }}"
           actual: "{{ overnight_actual }}"
@@ -629,7 +629,7 @@ template:
         unique_id: peak_export_price_forecast_accuracy
         unit_of_measurement: "NZD/kWh"
         icon: mdi:target
-        availability: "{{ failed == 0 and periods | count > 0 }}"
+        availability: "{{ failed == 0 and peak_export_actual is not none }}"
         attributes:
           forecast: "{{ states('input_number.peak_export_price_forecast_snapshot') | float(0) }}"
           actual: "{{ peak_export_actual }}"
