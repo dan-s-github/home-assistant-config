@@ -10,6 +10,7 @@ watchman_report.txt
 secrets.yaml
 custom_components
 www/community
+www/f1-sensor-live-data-card
 themes/*
 manual_custom_components
 
@@ -17,9 +18,10 @@ manual_custom_components
 *.old
 *_disabled/
 
-esphome/archive
-esphome/.device-builder*
-esphome/.offloader_pairings.json
+esphome/
+#esphome/archive
+#esphome/.device-builder*
+#esphome/.offloader_pairings.json
 
 knx_db_backup/
 
@@ -27,3 +29,7 @@ f1_replay_cache/
 solcast_solar/
 tmp/
 .shopping_list.json
+
+# Live ZHA database and local dashboard snapshots
+zigbee.db*
+dashboard-backups/
