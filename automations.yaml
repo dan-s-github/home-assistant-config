@@ -723,34 +723,6 @@
     action: notify.dan_signal
     enabled: false
   mode: single
-- id: '1760243072904'
-  alias: Reload EM6
-  description: Reloads EM6 Integration after a ha restart at xx:02 or xx:32 in the
-    first hour after a restart
-  triggers:
-  - trigger: homeassistant
-    event: start
-  conditions: []
-  actions:
-  - wait_template: '{{ now().minute == 2 or now().minute == 32 }}'
-    continue_on_timeout: true
-    timeout: 01:00:00
-  - choose:
-    - conditions:
-      - condition: template
-        value_template: wait.trigger.timeout
-      sequence:
-      - action: persistent_notification.create
-        metadata: {}
-        data:
-          title: EM6 Integration Restart Timeout
-          message: Timeout waiting for xx:02 or xx:32 minute mark to restart EM6 integration
-          notification_id: em6_integration_restart_timeout
-    default:
-    - action: homeassistant.reload_config_entry
-      data:
-        entry_id: 01K7AT1F0KR8CRA7Y2PP1QN3GS
-  mode: single
 - id: '1765768932534'
   alias: KLF reboot on hass shutdown
   description: ''
