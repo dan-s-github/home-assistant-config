@@ -87,8 +87,7 @@ Installed through [HACS](https://hacs.xyz/).
 - **Styling and templates:** card-mod, config-template-card, template-entity-row,
   fold-entity-row, custom-brand-icons, ha-knx-uf-iconset
 - **Entities:** Mushroom, light-entity-card, rgb-light-card, status-card
-- **Graphs:** apexcharts-card, mini-graph-card, bar-card, history-explorer-card,
-  tempometer-gauge-card
+- **Graphs:** plotly-graph-card, mini-graph-card, bar-card, history-explorer-card
 - **Weather:** clock-weather-card, weather-forecast-card, weather-station-card,
   compass-card, Helios
 - **Media:** mini-media-player, maxi-media-player, yet-another-media-player,
