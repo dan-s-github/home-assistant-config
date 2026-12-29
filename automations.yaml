@@ -86,22 +86,20 @@
   mode: single
 - id: '1659516286542'
   alias: 'Bridge: Sliding gate'
-  description: ''
+  description: KNX Sliding Gate switch off → on toggles the alarm panel's gate output
+    (ESPHome AAP interface; was the Crow integration's switch.crow_output_gate). Only
+    a real off → on counts, so a KNX reconnect or HA restart doesn't move the gate.
   triggers:
-  - entity_id:
-    - switch.sliding_gate
-    trigger: state
+  - trigger: state
+    entity_id: switch.sliding_gate
+    from: 'off'
+    to: 'on'
   conditions: []
   actions:
-  - if:
-    - condition: state
-      entity_id: switch.sliding_gate
-      state: 'on'
-    then:
-    - data: {}
-      target:
-        entity_id: switch.crow_output_gate
-      action: switch.toggle
+  - action: switch.toggle
+    target:
+      entity_id: switch.esphome_aap_alarm_interface_gate
+    data: {}
   mode: single
 - id: '1659517931531'
   alias: 'Bridge: Garage door'
@@ -257,37 +255,53 @@
   mode: single
 - id: '1673927543705'
   alias: Alarm triggered notification
-  description: ''
+  description: 'Notifies when the alarm goes off (ESPHome AAP interface; was the Crow
+    integration''s alarm_control_panel.away). The AAP component publishes pending
+    when an armed zone alarms, and triggered only when HA requests it. Pending has
+    to last a minute, so an entry delay that ends in a disarm doesn''t notify; the
+    internal siren (panel Output 2) turning on notifies at once. Not the external
+    siren: it chirps on every remote arm and disarm.'
   triggers:
-  - entity_id:
-    - alarm_control_panel.away
-    attribute: alarm
-    to: true
-    trigger: state
+  - trigger: state
+    entity_id: alarm_control_panel.esphome_aap_alarm_interface_esphome_aap_alarm_panel
+    to: pending
+    for:
+      minutes: 1
+  - trigger: state
+    entity_id: alarm_control_panel.esphome_aap_alarm_interface_esphome_aap_alarm_panel
+    to: triggered
+  - trigger: state
+    entity_id: switch.esphome_aap_alarm_interface_int_sirene
+    from: 'off'
+    to: 'on'
   conditions: []
   actions:
-  - data:
+  - action: notify.dan_signal
+    data:
       message: Alarm has been triggered
-    action: notify.dan_signal
   mode: single
 - id: '1673928028407'
   alias: Home Power Supply
-  description: ''
+  description: Notifies on a mains power cut and when it comes back, from the alarm
+    panel's mains fault (ESPHome AAP interface; was the Crow integration's mains attribute).
+    The cut fires from any state, so it still arrives if the interface was offline
+    when mains failed.
   triggers:
-  - entity_id:
-    - sensor.crow_alarm_system
-    attribute: mains
-    trigger: state
-  conditions:
-  - condition: template
-    value_template: '{{ trigger.from_state.state != ''unknown'' }}'
+  - trigger: state
+    entity_id: binary_sensor.esphome_aap_alarm_interface_alarm_mains_fault
+    to: 'on'
+    id: cut
+  - trigger: state
+    entity_id: binary_sensor.esphome_aap_alarm_interface_alarm_mains_fault
+    from: 'on'
+    to: 'off'
+    id: back
+  conditions: []
   actions:
-  - data_template:
-      message: '{% if is_state(''trigger.to_state.state'',''True'') %}  Power Back
-        On...  {% else %} Power Cut!!! {% endif %}
-
-        '
-    action: notify.dan_signal
+  - action: notify.dan_signal
+    data:
+      message: '{{ ''Power Cut!!!'' if trigger.id == ''cut'' else ''Power Back On...''
+        }}'
   mode: single
 - id: '1674855813710'
   alias: Turn Off Security lights during day
@@ -984,7 +998,7 @@
   - choose:
     - conditions:
       - condition: template
-        value_template: wait.trigger.timeout
+        value_template: '{{ not wait.completed }}'
       sequence:
       - action: persistent_notification.create
         metadata: {}
