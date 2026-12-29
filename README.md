@@ -69,13 +69,14 @@ Integrations set up through the UI live in `.storage` and are not part of this r
 
 ### Custom Components
 
-Installed through [HACS](https://hacs.xyz/).
+Installed through [HACS](https://hacs.xyz/). Removed components are listed in
+[CHANGELOG.md](CHANGELOG.md).
 
 - **Energy:** Alpha ESS, Electricity Info, EM6, Helios Forecast, Solcast Solar
 - **Weather:** MetService Weather, WeatherFlow Forecast
 - **Temperature and humidity sensors:** Jaalee, KBeacon
 - **Lighting:** Entity Controller
-- **Security:** Frigate, Hikvision NEXT
+- **Security:** Frigate, Hikvision Bridge
 - **Media:** Triad AMS, Yamaha YNCA
 - **Other:** Daily, F1 Sensor, Shopping List Manager, Smart Sniffer, UniFi MQTT,
   Waste Collection Schedule, Watercare
