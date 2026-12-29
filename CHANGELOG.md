@@ -31,6 +31,11 @@ Bridge (`hikvision_bridge`), which provides the NVR and camera entities.
   ([EvTheFuture/homeassistant-blueprints](https://github.com/EvTheFuture/homeassistant-blueprints/blob/master/blueprints/dim_lights_based_on_sun_elevation.yaml)):
   no automation used it. Removed from the instance and from `blueprints/automation/EvTheFuture/`.
 
+### Removed public file
+
+- `www/images/wtw_icons2.png`: anyone could download it without logging in, and no
+  dashboard used it. Deleted from the instance and from this repo.
+
 ### Cleared long-term statistics
 
 Deleted 21 long-term statistics whose entities no longer exist. Nothing used them.
