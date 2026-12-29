@@ -76,7 +76,7 @@ Installed through [HACS](https://hacs.xyz/). Removed components are listed in
 - **Weather:** MetService Weather, WeatherFlow Forecast
 - **Temperature and humidity sensors:** Jaalee, KBeacon
 - **Lighting:** Entity Controller
-- **Security:** Frigate, Hikvision NEXT
+- **Security:** Frigate, Hikvision Bridge
 - **Media:** Triad AMS, Yamaha YNCA
 - **Other:** Daily, F1 Sensor, Shopping List Manager, Smart Sniffer, UniFi MQTT,
   Waste Collection Schedule, Watercare

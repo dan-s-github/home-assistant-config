@@ -16,9 +16,6 @@ logger:
     # entity controller
     custom_components.entity_controller: info
 
-    # Hikvision NEXT
-    custom_components.hikvision_next: info
-
     # AlphaESS
     custom_components.alphaess: info
     alphaess.alphaess: info
