@@ -25,6 +25,12 @@ Triad Audio Matrix is not Triad AMS (`triad_ams`), which is still installed and
 runs the Media Player dashboard. Hikvision NVR / IP Camera was replaced by Hikvision
 Bridge (`hikvision_bridge`), which provides the NVR and camera entities.
 
+### Removed blueprint
+
+- Dim lights based on sun elevation
+  ([EvTheFuture/homeassistant-blueprints](https://github.com/EvTheFuture/homeassistant-blueprints/blob/master/blueprints/dim_lights_based_on_sun_elevation.yaml)):
+  no automation used it. Removed from the instance and from `blueprints/automation/EvTheFuture/`.
+
 ### Cleared long-term statistics
 
 Deleted 21 long-term statistics whose entities no longer exist. Nothing used them.
