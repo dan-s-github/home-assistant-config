@@ -69,7 +69,8 @@ Integrations set up through the UI live in `.storage` and are not part of this r
 
 ### Custom Components
 
-Installed through [HACS](https://hacs.xyz/).
+Installed through [HACS](https://hacs.xyz/). Removed components are listed in
+[CHANGELOG.md](CHANGELOG.md).
 
 - **Energy:** Alpha ESS, Electricity Info, EM6, Helios Forecast, Solcast Solar
 - **Weather:** MetService Weather, WeatherFlow Forecast
