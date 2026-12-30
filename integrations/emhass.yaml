@@ -132,26 +132,21 @@ template:
           {{ states('sensor.p_batt_forecast') | float < -50
              and states('sensor.p_grid_forecast') | float > 50 }}
 
-automation:
-  - alias: "EMHASS - optimise and publish"
-    id: emhass_optimise_and_publish
-    mode: single
-    triggers:
-      # One minute past each trading-period boundary, so the live price and
-      # the forecast list have both rolled over to the new period.
-      - trigger: time_pattern
-        minutes: 1
-      - trigger: time_pattern
-        minutes: 31
-    conditions:
-      # MPC needs a usable price horizon and a PV forecast; skip the run rather
-      # than optimise against the static fallback prices and default panel
-      # model in config.json. Count only rows the payload can use: a retained
-      # forecast can be all expired rows, which would leave a horizon of just
-      # the live period. Same period boundary and timestamp compare as the
-      # payload.
-      - condition: template
-        value_template: >-
+      # Whether everything the optimisation payload needs is loaded: a usable
+      # price horizon, a PV forecast, the current period's prices and the real
+      # SOC. Gates every run, and the startup run waits for it. Re-renders each
+      # minute (now()), so it tracks the period rollover.
+      - name: "EMHASS inputs ready"
+        unique_id: emhass_inputs_ready
+        icon: mdi:clipboard-check-outline
+        # MPC needs a usable price horizon and a PV forecast; skip the run
+        # rather than optimise against the static fallback prices and default
+        # panel model in config.json. Count only rows the payload can use: a
+        # retained forecast can be all expired rows, which would leave a
+        # horizon of just the live period. Same period boundary and timestamp
+        # compare as the payload. Without the live prices and SOC the payload
+        # would drop period 0 or plan from a made-up 50%.
+        state: >-
           {%- set period_start = now().replace(minute=(now().minute // 30) * 30, second=0, microsecond=0).timestamp() -%}
           {%- set ns = namespace(imp=0, exp=0, pv=0) -%}
           {%- for p in state_attr('sensor.home_import_price_forecast', 'forecast') or [] -%}
@@ -172,19 +167,78 @@ automation:
               {%- set ns.pv = ns.pv + 1 -%}
             {%- endif -%}
           {%- endfor -%}
-          {{ ns.imp >= 5 and ns.exp >= 5 and ns.pv > 0 }}
-      # The payload needs the current period's prices and the real SOC;
-      # without them it would drop period 0 or plan from a made-up 50%.
-      - condition: template
-        value_template: >-
-          {{ is_number(states('sensor.home_import_price_live'))
+          {{ ns.imp >= 5 and ns.exp >= 5 and ns.pv > 0
+             and is_number(states('sensor.home_import_price_live'))
              and is_number(states('sensor.home_export_price_live'))
              and is_number(states('sensor.al2002118050331_instantaneous_battery_soc')) }}
+
+automation:
+  - alias: "EMHASS - optimise and publish"
+    id: emhass_optimise_and_publish
+    # Queued, not single: the startup run can wait up to 15 min for its
+    # inputs, and a timed run arriving meanwhile should run after it rather
+    # than be dropped.
+    mode: queued
+    max: 3
+    triggers:
+      # One minute past each trading-period boundary, so the live price and
+      # the forecast list have both rolled over to the new period.
+      - trigger: time_pattern
+        minutes: 1
+      - trigger: time_pattern
+        minutes: 31
+      # After a restart, so the EMHASS sensors come back without waiting up to
+      # half an hour for the next boundary.
+      - trigger: homeassistant
+        event: start
+        id: start
+    conditions:
+      # The timed runs need their inputs now; the startup run waits for them
+      # below, since integrations are still loading when HA reports started.
+      - condition: or
+        conditions:
+          - condition: trigger
+            id: start
+          - condition: state
+            entity_id: binary_sensor.emhass_inputs_ready
+            state: "on"
     actions:
-      - action: rest_command.emhass_naive_mpc_optim
-        response_variable: optim
+      - if:
+          - condition: trigger
+            id: start
+        then:
+          # Wait for the inputs, then run a fresh optimisation. No republish
+          # of the last saved plan first: after a long outage its "current"
+          # row would be hours old and drive the grid-charge sensor from
+          # stale data. Give up after 15 min and leave it to the timed runs.
+          - wait_template: "{{ is_state('binary_sensor.emhass_inputs_ready', 'on') }}"
+            timeout: "00:15:00"
+            continue_on_timeout: false
+      # After a host reboot the EMHASS add-on can start after HA, so the
+      # startup run retries a failed call (connection error or bad status)
+      # up to 5 times, a minute apart. Timed runs make one attempt.
+      - variables:
+          attempts: "{{ 5 if trigger.id == 'start' else 1 }}"
+          optim: null
+      - repeat:
+          sequence:
+            - if:
+                - condition: template
+                  value_template: "{{ repeat.index > 1 }}"
+              then:
+                - delay: "00:01:00"
+            - variables:
+                optim: null
+            - action: rest_command.emhass_naive_mpc_optim
+              continue_on_error: true
+              response_variable: optim
+          until:
+            - condition: template
+              value_template: >-
+                {{ (optim is mapping and optim.status in [200, 201])
+                   or repeat.index >= attempts }}
       - if:
           - condition: template
-            value_template: "{{ optim.status in [200, 201] }}"
+            value_template: "{{ optim is mapping and optim.status in [200, 201] }}"
         then:
           - action: rest_command.emhass_publish_data
