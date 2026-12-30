@@ -4,56 +4,56 @@
 #
 # EMHASS's static config can't express a half-hourly wholesale price, so every
 # run passes its forecasts in the request instead:
-#   load_cost_forecast  - landed import price per trading period (day-ahead
-#                         forecast + the same network/levy/GST build-up as
-#                         electricity_import_price in electricity_pricing.yaml)
-#   prod_price_forecast - export price per trading period (spot + peak credit)
+#   load_cost_forecast  - landed import price per trading period
+#   prod_price_forecast - landed export price per trading period
+#                         (both from Electricity Billing NZ's live and forecast
+#                         sensors, so they carry the integration's rates,
+#                         losses, margins, peak credit and GST)
 #   pv_power_forecast   - Helios forecast curve, W
 # All three are {timestamp: value} maps, which EMHASS aligns onto its own
 # 30-min grid, so list lengths never have to match exactly.
+#
+# Since EMHASS 0.18.10 every API call needs the add-on's API token (generated
+# at first start and shown in the EMHASS web UI, or set as emhass_api_token).
+# secrets.yaml holds it as the whole header value:
+#   emhass_api_authorization: "Bearer <emhass_api_token>"
 
 rest_command:
   emhass_naive_mpc_optim:
     url: http://5b918bf2-emhass:5000/action/naive-mpc-optim
     method: post
     timeout: 120
+    headers:
+      Authorization: !secret emhass_api_authorization
     content_type: application/json
     payload: >-
-      {%- set gst = 1.15 -%}
-      {%- set loss = 0.0476 -%}
-      {%- set peak_rate = 0.1504 -%}
-      {%- set offpeak_rate = 0.0457 -%}
-      {%- set transmission = 0.0302 -%}
-      {%- set levy = 0.002 -%}
-      {%- set peak_credit = 0.0524 -%}
       {%- set ns = namespace(cost=[], prod=[], pv=[]) -%}
 
-      {#- Current trading period: live price, already landed -#}
+      {#- Current trading period: live prices -#}
       {%- set period_start = now().replace(minute=(now().minute // 30) * 30, second=0, microsecond=0) -%}
       {%- set period_now = period_start.isoformat() -%}
-      {%- set peak_now = is_state('binary_sensor.vector_peak_period', 'on') -%}
-      {%- if is_number(states('sensor.electricity_import_price_live')) -%}
-        {%- set ns.cost = ns.cost + [(period_now, states('sensor.electricity_import_price_live') | float)] -%}
+      {%- if is_number(states('sensor.home_import_price_live')) -%}
+        {%- set ns.cost = ns.cost + [(period_now, states('sensor.home_import_price_live') | float | round(4))] -%}
       {%- endif -%}
-      {%- if is_number(states('sensor.electricity_spot_price_live')) -%}
-        {%- set spot_now = states('sensor.electricity_spot_price_live') | float -%}
-        {%- set ns.prod = ns.prod + [(period_now, ((spot_now + (peak_credit if peak_now else 0)) * gst) | round(4))] -%}
+      {%- if is_number(states('sensor.home_export_price_live')) -%}
+        {%- set ns.prod = ns.prod + [(period_now, states('sensor.home_export_price_live') | float | round(4))] -%}
       {%- endif -%}
 
-      {#- Future trading periods: day-ahead forecast (c/kWh). Skip the current
-          period: the forecast polls every 5 min, so at :01/:31 it can still
-          hold it, and that row would overwrite the live price above.
-          Compare timestamps: same-zone datetimes compare by wall clock,
-          which gets the DST rollback hour wrong. -#}
-      {%- for p in state_attr('sensor.ros0221_c_kwh_day_ahead_forecast', 'forecast') or [] -%}
-        {%- set dt = as_datetime(p.period_start) | as_local -%}
-        {%- if dt.timestamp() > period_start.timestamp() -%}
-          {%- set peak = (dt.month in [5, 9] and 17 <= dt.hour < 22)
-                         or (dt.month in [6, 7, 8] and (7 <= dt.hour < 11 or 17 <= dt.hour < 22)) -%}
-          {%- set spot = p.price / 100 -%}
-          {%- set network = peak_rate if peak else offpeak_rate -%}
-          {%- set ns.cost = ns.cost + [(p.period_start, ((spot * (1 + loss) + network + transmission + levy) * gst) | round(4))] -%}
-          {%- set ns.prod = ns.prod + [(p.period_start, ((spot + (peak_credit if peak else 0)) * gst) | round(4))] -%}
+      {#- Future trading periods: Electricity Billing NZ's forecast sensors
+          (NZD/kWh, landed per period). Skip the current period: the
+          forecast can still hold it, and that row would overwrite the live
+          price above. Compare timestamps: same-zone datetimes compare by
+          wall clock, which gets the DST rollback hour wrong. -#}
+      {%- for p in state_attr('sensor.home_import_price_forecast', 'forecast') or [] -%}
+        {%- set dt = as_datetime(p.period_start) -%}
+        {%- if dt and dt.timestamp() > period_start.timestamp() and is_number(p.price) -%}
+          {%- set ns.cost = ns.cost + [(p.period_start, p.price | float | round(4))] -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {%- for p in state_attr('sensor.home_export_price_forecast', 'forecast') or [] -%}
+        {%- set dt = as_datetime(p.period_start) -%}
+        {%- if dt and dt.timestamp() > period_start.timestamp() and is_number(p.price) -%}
+          {%- set ns.prod = ns.prod + [(p.period_start, p.price | float | round(4))] -%}
         {%- endif -%}
       {%- endfor -%}
 
@@ -64,10 +64,12 @@ rest_command:
         {%- set ns.pv = ns.pv + [(p.datetime, p.watts | round(0))] -%}
       {%- endfor -%}
 
-      {#- soc_final = battery_minimum_state_of_charge in emhass/config.json:
-          the horizon rolls forward every run, so the end state is never reached -#}
+      {#- soc_final = battery_minimum_state_of_charge in emhass/config.json.
+          battery_soc_final_reward_factor there (0.3) values any energy left
+          above it at 30% of the last period's import price, so the plan
+          isn't forced to drain the battery by the end of the horizon -#}
       {{ {
-        "prediction_horizon": [ns.cost | length, 48] | min,
+        "prediction_horizon": [ns.cost | length, ns.prod | length, 48] | min,
         "soc_init": states('sensor.al2002118050331_instantaneous_battery_soc') | float / 100,
         "soc_final": 0.12,
         "load_cost_forecast": dict(ns.cost),
@@ -79,6 +81,8 @@ rest_command:
     url: http://5b918bf2-emhass:5000/action/publish-data
     method: post
     timeout: 60
+    headers:
+      Authorization: !secret emhass_api_authorization
     content_type: application/json
     payload: "{}"
 
@@ -128,32 +132,33 @@ template:
           {{ states('sensor.p_batt_forecast') | float < -50
              and states('sensor.p_grid_forecast') | float > 50 }}
 
-automation:
-  - alias: "EMHASS - optimise and publish"
-    id: emhass_optimise_and_publish
-    mode: single
-    triggers:
-      # One minute past each trading-period boundary, so the live price and
-      # the forecast list have both rolled over to the new period.
-      - trigger: time_pattern
-        minutes: 1
-      - trigger: time_pattern
-        minutes: 31
-    conditions:
-      # MPC needs a usable price horizon and a PV forecast; skip the run rather
-      # than optimise against the static fallback prices and default panel
-      # model in config.json. Count only rows the payload can use: a retained
-      # forecast can be all expired rows, which would leave a horizon of just
-      # the live period. Same period boundary and timestamp compare as the
-      # payload.
-      - condition: template
-        value_template: >-
+      # Whether everything the optimisation payload needs is loaded: a usable
+      # price horizon, a PV forecast, the current period's prices and the real
+      # SOC. Gates every run, and the startup run waits for it. Re-renders each
+      # minute (now()), so it tracks the period rollover.
+      - name: "EMHASS inputs ready"
+        unique_id: emhass_inputs_ready
+        icon: mdi:clipboard-check-outline
+        # MPC needs a usable price horizon and a PV forecast; skip the run
+        # rather than optimise against the static fallback prices and default
+        # panel model in config.json. Count only rows the payload can use: a
+        # retained forecast can be all expired rows, which would leave a
+        # horizon of just the live period. Same period boundary and timestamp
+        # compare as the payload. Without the live prices and SOC the payload
+        # would drop period 0 or plan from a made-up 50%.
+        state: >-
           {%- set period_start = now().replace(minute=(now().minute // 30) * 30, second=0, microsecond=0).timestamp() -%}
-          {%- set ns = namespace(prices=0, pv=0) -%}
-          {%- for p in state_attr('sensor.ros0221_c_kwh_day_ahead_forecast', 'forecast') or [] -%}
+          {%- set ns = namespace(imp=0, exp=0, pv=0) -%}
+          {%- for p in state_attr('sensor.home_import_price_forecast', 'forecast') or [] -%}
             {%- set dt = as_datetime(p.period_start) -%}
-            {%- if dt and dt.timestamp() > period_start -%}
-              {%- set ns.prices = ns.prices + 1 -%}
+            {%- if dt and dt.timestamp() > period_start and is_number(p.price) -%}
+              {%- set ns.imp = ns.imp + 1 -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {%- for p in state_attr('sensor.home_export_price_forecast', 'forecast') or [] -%}
+            {%- set dt = as_datetime(p.period_start) -%}
+            {%- if dt and dt.timestamp() > period_start and is_number(p.price) -%}
+              {%- set ns.exp = ns.exp + 1 -%}
             {%- endif -%}
           {%- endfor -%}
           {%- for p in state_attr('sensor.helios_forecast_power_now', 'forecast') or [] -%}
@@ -162,19 +167,78 @@ automation:
               {%- set ns.pv = ns.pv + 1 -%}
             {%- endif -%}
           {%- endfor -%}
-          {{ ns.prices >= 5 and ns.pv > 0 }}
-      # The payload needs the current period's prices and the real SOC;
-      # without them it would drop period 0 or plan from a made-up 50%.
-      - condition: template
-        value_template: >-
-          {{ is_number(states('sensor.electricity_import_price_live'))
-             and is_number(states('sensor.electricity_spot_price_live'))
+          {{ ns.imp >= 5 and ns.exp >= 5 and ns.pv > 0
+             and is_number(states('sensor.home_import_price_live'))
+             and is_number(states('sensor.home_export_price_live'))
              and is_number(states('sensor.al2002118050331_instantaneous_battery_soc')) }}
+
+automation:
+  - alias: "EMHASS - optimise and publish"
+    id: emhass_optimise_and_publish
+    # Queued, not single: the startup run can wait up to 15 min for its
+    # inputs, and a timed run arriving meanwhile should run after it rather
+    # than be dropped.
+    mode: queued
+    max: 3
+    triggers:
+      # One minute past each trading-period boundary, so the live price and
+      # the forecast list have both rolled over to the new period.
+      - trigger: time_pattern
+        minutes: 1
+      - trigger: time_pattern
+        minutes: 31
+      # After a restart, so the EMHASS sensors come back without waiting up to
+      # half an hour for the next boundary.
+      - trigger: homeassistant
+        event: start
+        id: start
+    conditions:
+      # The timed runs need their inputs now; the startup run waits for them
+      # below, since integrations are still loading when HA reports started.
+      - condition: or
+        conditions:
+          - condition: trigger
+            id: start
+          - condition: state
+            entity_id: binary_sensor.emhass_inputs_ready
+            state: "on"
     actions:
-      - action: rest_command.emhass_naive_mpc_optim
-        response_variable: optim
+      - if:
+          - condition: trigger
+            id: start
+        then:
+          # Wait for the inputs, then run a fresh optimisation. No republish
+          # of the last saved plan first: after a long outage its "current"
+          # row would be hours old and drive the grid-charge sensor from
+          # stale data. Give up after 15 min and leave it to the timed runs.
+          - wait_template: "{{ is_state('binary_sensor.emhass_inputs_ready', 'on') }}"
+            timeout: "00:15:00"
+            continue_on_timeout: false
+      # After a host reboot the EMHASS add-on can start after HA, so the
+      # startup run retries a failed call (connection error or bad status)
+      # up to 5 times, a minute apart. Timed runs make one attempt.
+      - variables:
+          attempts: "{{ 5 if trigger.id == 'start' else 1 }}"
+          optim: null
+      - repeat:
+          sequence:
+            - if:
+                - condition: template
+                  value_template: "{{ repeat.index > 1 }}"
+              then:
+                - delay: "00:01:00"
+            - variables:
+                optim: null
+            - action: rest_command.emhass_naive_mpc_optim
+              continue_on_error: true
+              response_variable: optim
+          until:
+            - condition: template
+              value_template: >-
+                {{ (optim is mapping and optim.status in [200, 201])
+                   or repeat.index >= attempts }}
       - if:
           - condition: template
-            value_template: "{{ optim.status in [200, 201] }}"
+            value_template: "{{ optim is mapping and optim.status in [200, 201] }}"
         then:
           - action: rest_command.emhass_publish_data
